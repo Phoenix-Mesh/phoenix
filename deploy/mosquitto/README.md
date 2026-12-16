@@ -2,7 +2,7 @@
 
 Everything needed to run the MQTT broker for the MQTT/TLS node-agent
 transport ([protocol](../../docs/mqtt-agent-protocol.md)): a Mosquitto 2.x
-configuration, the access-control list, and two scripts. The integration
+configuration, the access-control list, and three scripts. The integration
 tests (`MqttMosquittoIntegrationTest`) start a broker from these same files.
 
 | File             | Purpose                                                         |
@@ -10,6 +10,7 @@ tests (`MqttMosquittoIntegrationTest`) start a broker from these same files.
 | `mosquitto.conf` | Loopback listener for Core, TLS listener for nodes, optional TLS-PSK listener for ESP32 |
 | `acl`            | Core may use all Phoenix topics; each node only its own         |
 | `gen-certs.sh`   | Private CA, broker certificate, Core client certificate         |
+| `renew-server-cert.sh` | New broker certificate for changed addresses, same CA     |
 | `add-device.sh`  | One broker account per node agent                               |
 
 ## Deployment
@@ -35,6 +36,9 @@ Name every host name and address nodes will use to reach the broker:
 ```bash
 sudo ./gen-certs.sh /etc/mosquitto/phoenix/certs broker.lan 192.168.1.20
 ```
+
+Agents verify the broker's address against this list. If the address changes
+later, see [Changing the broker's address](#changing-the-brokers-address).
 
 Move `certs/ca.key` somewhere offline once you have issued everything you
 need. Nodes only need `ca.pem`.
@@ -107,6 +111,38 @@ Confirm a node cannot publish as another node (nothing should arrive):
 ```bash
 mosquitto_pub -h broker.lan -p 8883 --cafile ca.pem -u node-a -P '…' \
   -t phoenix/v1/nodes/node-b/up/heartbeat -m '{}' -q 1
+```
+
+## Changing the broker's address
+
+Agents check that the address they connect to is listed in the broker
+certificate. When the control node gets a new address (another Wi-Fi network,
+a new DHCP lease), they fail with *the broker certificate does not match the
+host name*. Issue a new broker certificate from the same CA:
+
+```bash
+ip -4 -br addr                                          # find the new address
+sudo ./renew-server-cert.sh /etc/mosquitto/phoenix/certs   # what it covers now
+sudo ./renew-server-cert.sh /etc/mosquitto/phoenix/certs 192.168.1.20 10.42.0.1
+sudo systemctl restart mosquitto
+```
+
+The new certificate lists exactly the addresses given, so name every address
+you still use; with several listed, agents can connect over any of them. The
+CA, `ca.pem` on the agents, device ids, broker passwords and the enrollment
+token all stay the same: on each agent, only the broker address changes. Start
+Core with the new `-Dphoenix.advertiseAddress`.
+
+Do not run `gen-certs.sh` again for this: it creates a new CA, which every
+agent would then have to be given. If `ca.key` is kept outside the certificate
+directory, point `PHOENIX_CA_KEY` at it. The previous certificate is kept as
+`server.pem.<timestamp>.bak`.
+
+To check what a running broker presents:
+
+```bash
+openssl s_client -connect 192.168.1.20:8883 </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -ext subjectAltName
 ```
 
 ## ESP32 with TLS-PSK
