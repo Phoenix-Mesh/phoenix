@@ -17,7 +17,7 @@ still _pushes_ work: the broker delivers it on the node's own topic.
 ```
 
 The protocol carries the same information as the HTTP protocol
-([README](../README.md#node-agent-http-protocol)): registration, heartbeats,
+([pull protocol](http-pull-protocol.md)): registration, heartbeats,
 tasks, start acknowledgements and results. Field names are the same, so an
 agent that speaks both builds the same JSON for both. What MQTT adds is
 explicit delivery acknowledgement, a session token and cancellation.

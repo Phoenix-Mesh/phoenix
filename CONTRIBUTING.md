@@ -82,7 +82,7 @@ this order:
    says `Depends on` the Core issue.
 4. **Integration run on real devices**, recorded in the experiment record.
 5. **Release** at the milestone end: Core first, then the agents, then the
-   compatibility table in Core's README.
+   compatibility tables in the agents' READMEs.
 
 Cross-repository references are written in full, for example
 `Depends on Phoenix-Mesh/phoenix#31`.
