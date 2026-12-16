@@ -11,6 +11,13 @@ while the major version is 0, minor versions may change the node-agent protocol.
   additional address from the existing CA, so agents keep their `ca.pem`, credentials and
   enrollment token and only need the new broker address. CI checks it together with
   `gen-certs.sh`.
+- `docs/http-pull-protocol.md`: the HTTP pull protocol and attempt fencing on the wire, moved
+  out of the README next to the other two protocol specifications.
+
+### Changed
+
+- The README is now a short overview. Guides, troubleshooting, concepts and reference moved to
+  the documentation site, <https://phoenix-mesh.github.io>.
 
 ## [0.3.0] - 2026-10-28
 

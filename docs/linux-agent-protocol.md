@@ -3,7 +3,7 @@
 Directly addressable agents, typically Linux machines on the LAN, receive
 tasks by **push**: Core opens a connection to the agent instead of waiting
 to be polled. Registration and heartbeats are identical to the pull agents
-described in the [README](../README.md#node-agent-http-protocol).
+described in the [pull protocol](http-pull-protocol.md).
 
 ## Registration
 
