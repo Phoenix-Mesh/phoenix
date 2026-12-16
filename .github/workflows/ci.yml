@@ -97,6 +97,9 @@ jobs:
             exit 1
           fi
 
+      - name: Check broker certificate scripts
+        run: .github/scripts/test-cert-scripts.sh
+
       - name: Check whitespace
         if: github.event_name == 'pull_request'
         env:

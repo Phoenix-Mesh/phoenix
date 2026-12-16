@@ -5,6 +5,13 @@ while the major version is 0, minor versions may change the node-agent protocol.
 
 ## [Unreleased]
 
+### Added
+
+- `deploy/mosquitto/renew-server-cert.sh`: issues a new broker certificate for a changed or
+  additional address from the existing CA, so agents keep their `ca.pem`, credentials and
+  enrollment token and only need the new broker address. CI checks it together with
+  `gen-certs.sh`.
+
 ## [0.3.0] - 2026-10-28
 
 MQTT/TLS node-agent transport (#17: #18-#24). The HTTP transports are unchanged
