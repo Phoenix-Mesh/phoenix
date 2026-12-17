@@ -1,7 +1,12 @@
 name: PR labels
 
+# Runs on `pull_request`, not `pull_request_target`: GitHub blocks the latter by
+# default on public repositories (since 2026-12-02), and this job never needs
+# the elevated trust it grants. With `pull_request` the token can write labels
+# on PRs opened from branches of this repository. PRs from forks and from
+# Dependabot get a read-only token, so they are skipped rather than failed.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize]
 
 permissions:
@@ -11,6 +16,9 @@ permissions:
 jobs:
   label:
     name: Label pull request
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Apply existing label based on title
