@@ -58,7 +58,7 @@ bounded change at a time.
    that satisfies Done when.
 5. **Test.** Run the full local check (`./gradlew clean build` in this
    repository) before pushing.
-6. **Review.** Open a pull request with the template. Its body says
+6. **Review.** Open a pull request. Its body says
    `Closes <repo>#<issue>`, or `Part of ...` when the issue needs several PRs
    (only the last one says `Closes`). CI must be green.
 7. **Merge.** Squash-merge with the PR title as the commit title, with the change

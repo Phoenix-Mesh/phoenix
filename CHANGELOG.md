@@ -21,11 +21,21 @@ while the major version is 0, minor versions may change the node-agent protocol.
   samples every n-th heartbeat of each node. Events go through a bounded queue to one writer
   thread, so no lifecycle or transport thread waits for the disk; when the queue is full,
   events are dropped and counted in `log.dropped`. Console output is unchanged (#63).
+- Headless mode: `-Dphoenix.console=false` runs Core without its terminal console, logging to
+  standard output with a UTC timestamp on every line, until `SIGTERM` or `SIGINT` (#64).
+- `deploy/systemd/phoenix-core.service`: example unit that runs Core headless from
+  `installDist`, next to a local Mosquitto, with the event log in its state directory (#64).
 
 ### Changed
 
 - The README is now a short overview. Guides, troubleshooting, concepts and reference moved to
   the documentation site, <https://phoenix-mesh.github.io>.
+
+### Fixed
+
+- Core now stops its services in order (task admission, health monitoring, MQTT gateway,
+  HTTP server, then the event log) also when the JVM is stopped by a signal, not only when the
+  console is closed (#64).
 
 ## [0.3.0] - 2026-10-28
 

@@ -1,0 +1,53 @@
+# Phoenix Core without its console, as a systemd service, connected to a
+# Mosquitto broker on the same machine (deploy/mosquitto/README.md).
+#
+# Install (as root, from a checkout of this repository):
+#   ./gradlew installDist
+#   useradd --system --home-dir /var/lib/phoenix-core --shell /usr/sbin/nologin phoenix
+#   rm -rf /opt/phoenix-core && cp -r build/install/phoenix /opt/phoenix-core
+#   install -d -m 0750 -g phoenix /etc/phoenix-core
+#   install -m 0640 -g phoenix core-broker-password /etc/phoenix-core/broker-password
+#   install -m 0640 -g phoenix enrollment-token /etc/phoenix-core/enrollment-token
+#   cp deploy/systemd/phoenix-core.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now phoenix-core
+#
+# Logs, one timestamped line each:  journalctl -u phoenix-core -f
+# Events (docs/event-log.md):       /var/lib/phoenix-core/events.jsonl
+# Stop cleanly (writes log.closed): systemctl stop phoenix-core
+
+[Unit]
+Description=Phoenix Core (headless)
+Documentation=https://github.com/Phoenix-Mesh/phoenix
+Wants=network-online.target mosquitto.service
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=phoenix
+Group=phoenix
+StateDirectory=phoenix-core
+
+# Read by the start script that installDist generates.
+Environment="PHOENIX_OPTS=-Dphoenix.console=false \
+-Dphoenix.port=8080 \
+-Dphoenix.mqtt.url=tcp://127.0.0.1:1883 \
+-Dphoenix.mqtt.username=phoenix-core \
+-Dphoenix.mqtt.passwordFile=/etc/phoenix-core/broker-password \
+-Dphoenix.mqtt.enrollmentTokenFile=/etc/phoenix-core/enrollment-token \
+-Dphoenix.eventLog=/var/lib/phoenix-core/events.jsonl"
+Environment="JAVA_OPTS=-Xmx256m"
+ExecStart=/opt/phoenix-core/bin/phoenix
+# SIGTERM runs Core's shutdown; the JVM then exits with 128 + 15.
+SuccessExitStatus=143
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/phoenix-core
+
+[Install]
+WantedBy=multi-user.target
