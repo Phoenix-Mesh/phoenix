@@ -4,11 +4,14 @@ package com.phoenix.core;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.phoenix.events.EventLog;
 import com.phoenix.model.NodeInfo;
 import com.phoenix.model.NodeRecord;
 import com.phoenix.model.NodeRegistrationRequest;
@@ -25,11 +28,24 @@ import com.phoenix.model.ResourceStatus;
  *
  * <p>The registry stores state but owns no policy: lifecycle transitions are
  * decided by {@link NodeHealthMonitor}.
+ *
+ * <p>Records {@code node.registered} and every {@code node.state} change in
+ * the {@link EventLog}.
  */
 @Singleton
 public class DeviceRegistry {
 
     private final Map<String, NodeRecord> nodes = new ConcurrentHashMap<>();
+    private final EventLog events;
+
+    public DeviceRegistry() {
+        this(EventLog.NONE);
+    }
+
+    @Inject
+    public DeviceRegistry(EventLog events) {
+        this.events = Objects.requireNonNull(events, "events");
+    }
 
     /**
      * Handles the self-registration protocol described in the design
@@ -54,7 +70,8 @@ public class DeviceRegistry {
                 request.capabilities());
 
         NodeRecord record = NodeRecord.newlyRegistered(info, request.initialStatus());
-        nodes.put(nodeId, record);
+        NodeRecord previous = nodes.put(nodeId, record);
+        registered(info, request.isReconnect(), previous);
 
         System.out.printf(
                 "[Registry] Node registered: id=%s name=%s class=%s adapter=%s%n",
@@ -65,10 +82,28 @@ public class DeviceRegistry {
 
     /** Lower-level register, used when NodeInfo/ResourceStatus are already assembled. */
     public void register(NodeInfo info, ResourceStatus initialStatus) {
-        nodes.put(info.nodeId(), NodeRecord.newlyRegistered(info, initialStatus));
+        NodeRecord previous =
+                nodes.put(info.nodeId(), NodeRecord.newlyRegistered(info, initialStatus));
+        registered(info, previous != null, previous);
         System.out.printf(
                 "[Registry] Node registered: id=%s name=%s class=%s adapter=%s%n",
                 info.nodeId(), info.displayName(), info.hardwareClass(), info.adapterType());
+    }
+
+    private void registered(NodeInfo info, boolean reconnect, NodeRecord previous) {
+        events.emit("node.registered", EventLog.fields(
+                "node", info.nodeId(),
+                "name", info.displayName(),
+                "hardwareClass", String.valueOf(info.hardwareClass()),
+                "adapter", info.adapterType(),
+                "architecture", info.architecture(),
+                "cpuCores", info.cpuCores(),
+                "memoryMb", info.memoryMb(),
+                "capabilities", info.capabilities() == null
+                        ? List.of()
+                        : info.capabilities().stream().sorted().toList(),
+                "reconnect", reconnect,
+                "previousState", previous == null ? null : previous.state().name()));
     }
 
     public void remove(String nodeId) {
@@ -111,22 +146,51 @@ public class DeviceRegistry {
 
     /** Apply an ONLINE lifecycle transition requested by the health policy. */
     public void markOnline(String nodeId) {
-        transitionState(nodeId, NodeStatus.ONLINE);
+        markOnline(nodeId, NodeStateCause.unspecified());
     }
 
     public void markDegraded(String nodeId) {
-        transitionState(nodeId, NodeStatus.DEGRADED);
+        markDegraded(nodeId, NodeStateCause.unspecified());
     }
 
     public void markOffline(String nodeId) {
-        transitionState(nodeId, NodeStatus.OFFLINE);
+        markOffline(nodeId, NodeStateCause.unspecified());
     }
 
-    private void transitionState(String nodeId, NodeStatus newState) {
+    /** As {@link #markOnline(String)}, recording why in the event log. */
+    public void markOnline(String nodeId, NodeStateCause cause) {
+        transitionState(nodeId, NodeStatus.ONLINE, cause);
+    }
+
+    /** As {@link #markDegraded(String)}, recording why in the event log. */
+    public void markDegraded(String nodeId, NodeStateCause cause) {
+        transitionState(nodeId, NodeStatus.DEGRADED, cause);
+    }
+
+    /** As {@link #markOffline(String)}, recording why in the event log. */
+    public void markOffline(String nodeId, NodeStateCause cause) {
+        transitionState(nodeId, NodeStatus.OFFLINE, cause);
+    }
+
+    private void transitionState(String nodeId, NodeStatus newState, NodeStateCause cause) {
+
+        NodeStatus[] before = new NodeStatus[1];
+
         nodes.computeIfPresent(nodeId, (id, record) -> {
             System.out.printf("[Registry] Node %s -> %s%n", id, newState);
+            before[0] = record.state();
             return record.withState(newState);
         });
+
+        if (before[0] != null && before[0] != newState) {
+            Map<String, Object> fields = EventLog.fields(
+                    "node", nodeId,
+                    "from", before[0].name(),
+                    "to", newState.name(),
+                    "cause", cause.name());
+            fields.putAll(cause.detail());
+            events.emit("node.state", fields);
+        }
     }
 
     public int size() {

@@ -114,7 +114,7 @@ public class NodeHealthMonitor {
     public void onHeartbeat(String nodeId) {
         deviceRegistry.get(nodeId).ifPresent(record -> {
             if (record.state() != NodeStatus.ONLINE) {
-                deviceRegistry.markOnline(nodeId);
+                deviceRegistry.markOnline(nodeId, NodeStateCause.heartbeatResumed());
             }
         });
     }
@@ -156,7 +156,7 @@ public class NodeHealthMonitor {
                             ageMs / 1000
                     );
 
-                    deviceRegistry.markOffline(nodeId);
+                    deviceRegistry.markOffline(nodeId, NodeStateCause.heartbeatStale(ageMs));
                     notifyOffline(record);
                 }
 
@@ -173,7 +173,7 @@ public class NodeHealthMonitor {
                         ageMs / 1000
                 );
 
-                deviceRegistry.markDegraded(nodeId);
+                deviceRegistry.markDegraded(nodeId, NodeStateCause.heartbeatStale(ageMs));
             }
         }
     }

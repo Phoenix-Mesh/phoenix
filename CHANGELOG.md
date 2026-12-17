@@ -16,6 +16,11 @@ while the major version is 0, minor versions may change the node-agent protocol.
 - `docs/event-log.md`: format version 1 of the event log, a JSON Lines record of node
   registrations and state changes, task submissions, placement decisions and every attempt
   phase, with how to compute per-phase timings from it (#63).
+- Event log (`com.phoenix.events`), off by default: `-Dphoenix.eventLog=<file>` appends the
+  events of `docs/event-log.md` as JSON Lines, and `phoenix.eventLog.heartbeatEvery=<n>`
+  samples every n-th heartbeat of each node. Events go through a bounded queue to one writer
+  thread, so no lifecycle or transport thread waits for the disk; when the queue is full,
+  events are dropped and counted in `log.dropped`. Console output is unchanged (#63).
 
 ### Changed
 

@@ -3,6 +3,8 @@
 package com.phoenix.dispatch;
 
 import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -11,7 +13,10 @@ import com.google.inject.Singleton;
 import com.phoenix.adapter.IHardwareAdapter;
 import com.phoenix.core.AdapterRegistry;
 import com.phoenix.core.DeviceRegistry;
+import com.phoenix.core.NodeStateCause;
 import com.phoenix.core.PlacementReservationService;
+import com.phoenix.core.TaskLifecycleService;
+import com.phoenix.events.EventLog;
 import com.phoenix.model.NodeExecutionTarget;
 import com.phoenix.model.NodeRecord;
 import com.phoenix.model.NodeStatus;
@@ -21,6 +26,15 @@ import com.phoenix.model.TaskResult;
 import com.phoenix.recovery.TaskRecoveryManager;
 import com.phoenix.tui.TaskJournal;
 
+/**
+ * Runs placement cycles: chooses a node, reserves it, executes one attempt
+ * through the node's adapter, and decides what a failure means.
+ *
+ * <p>Records {@code attempt.finished} after every attempt that reached a
+ * transport, with the outcome from the lifecycle ledger and the failure
+ * reason from the transport's result, and {@code task.finished} when a task
+ * reaches its final result here.
+ */
 @Singleton
 public class TaskDispatcher {
 
@@ -30,8 +44,10 @@ public class TaskDispatcher {
     private final TaskRecoveryManager recoveryManager;
     private final PendingTaskQueue pendingQueue;
     private final PlacementReservationService reservationService;
+    private final TaskLifecycleService lifecycle;
+    private final EventLog events;
 
-    @Inject
+    /** Without events: no lifecycle ledger to read attempts from. */
     public TaskDispatcher(
             DeviceRegistry registry,
             AdapterRegistry adapterRegistry,
@@ -40,12 +56,34 @@ public class TaskDispatcher {
             PendingTaskQueue pendingQueue,
             PlacementReservationService reservationService) {
 
+        this(registry, adapterRegistry, taskJournal, recoveryManager,
+                pendingQueue, reservationService, null, EventLog.NONE);
+    }
+
+    /**
+     * @param lifecycle the ledger the transports report into, read to
+     *        identify each attempt in its {@code attempt.finished} event;
+     *        {@code null} records no attempt events
+     */
+    @Inject
+    public TaskDispatcher(
+            DeviceRegistry registry,
+            AdapterRegistry adapterRegistry,
+            TaskJournal taskJournal,
+            TaskRecoveryManager recoveryManager,
+            PendingTaskQueue pendingQueue,
+            PlacementReservationService reservationService,
+            TaskLifecycleService lifecycle,
+            EventLog events) {
+
         this.registry = registry;
         this.adapterRegistry = adapterRegistry;
         this.taskJournal = taskJournal;
         this.recoveryManager = recoveryManager;
         this.pendingQueue = pendingQueue;
         this.reservationService = reservationService;
+        this.lifecycle = lifecycle;
+        this.events = Objects.requireNonNull(events, "events");
     }
 
     /**
@@ -212,6 +250,9 @@ public class TaskDispatcher {
                 IHardwareAdapter adapter = null;
                 TaskResult result;
 
+                Optional<TaskLifecycleService.Attempt> attemptBefore =
+                        currentAttempt(task.id());
+
                 try {
 
                     /*
@@ -246,6 +287,8 @@ public class TaskDispatcher {
                     adapter.reportResult(result);
                 }
 
+                attemptFinished(task.id(), attemptBefore, result);
+
                 DispatchResult dispatchResult =
                         new DispatchResult(
                                 nodeId,
@@ -262,10 +305,7 @@ public class TaskDispatcher {
                             task.id()
                     );
 
-                    taskJournal.completed(
-                            task.id(),
-                            result
-                    );
+                    finished(task.id(), dispatchResult);
 
                     System.out.printf(
                             "[Dispatcher] Task completed: status=%s%n",
@@ -286,10 +326,7 @@ public class TaskDispatcher {
 
                 if (!recoveryManager.isRetryable(result)) {
 
-                    taskJournal.completed(
-                            task.id(),
-                            result
-                    );
+                    finished(task.id(), dispatchResult);
 
                     return new Outcome.Completed(
                             dispatchResult
@@ -334,7 +371,10 @@ public class TaskDispatcher {
                             );
 
                             registry.markDegraded(
-                                    nodeId
+                                    nodeId,
+                                    NodeStateCause.taskFailure(
+                                            task.id(),
+                                            String.valueOf(dispatchResult.result().failureReason()))
                             );
                         }
                     });
@@ -399,10 +439,7 @@ public class TaskDispatcher {
                 );
             }
 
-            taskJournal.completed(
-                    task.id(),
-                    lastResult.result()
-            );
+            finished(task.id(), lastResult);
 
             System.out.printf(
                     "[Recovery] Task %s exhausted %d attempt(s) with "
@@ -426,6 +463,60 @@ public class TaskDispatcher {
         return new Outcome.Waiting(
                 task.id()
         );
+    }
+
+    private Optional<TaskLifecycleService.Attempt> currentAttempt(String taskId) {
+        return lifecycle == null
+                ? Optional.empty()
+                : lifecycle.currentAttempt(taskId);
+    }
+
+    /**
+     * Records how the attempt that the adapter call just ran ended. An
+     * adapter call that never started an attempt (for example, no session
+     * to the node) leaves the ledger's current attempt unchanged and records
+     * nothing.
+     */
+    private void attemptFinished(
+            String taskId,
+            Optional<TaskLifecycleService.Attempt> before,
+            TaskResult result) {
+
+        if (!events.enabled()) {
+            return;
+        }
+
+        Optional<TaskLifecycleService.Attempt> after = currentAttempt(taskId);
+
+        if (after.isEmpty()
+                || (before.isPresent() && before.get() == after.get())) {
+            return;
+        }
+
+        TaskLifecycleService.Attempt attempt = after.get();
+
+        String outcome = lifecycle.snapshot(taskId)
+                .filter(snapshot -> attempt.id().equals(snapshot.attemptId()))
+                .map(snapshot -> snapshot.state().name())
+                .orElse(result.isSuccess() ? "COMPLETED" : "FAILED");
+
+        Map<String, Object> fields = attempt.eventFields();
+        fields.put("outcome", outcome);
+        fields.put("status", result.status());
+        fields.put("reason", String.valueOf(result.failureReason()));
+        events.emit("attempt.finished", fields);
+    }
+
+    /** The task's final result: journal and {@code task.finished}. */
+    private void finished(String taskId, DispatchResult last) {
+
+        taskJournal.completed(taskId, last.result());
+
+        events.emit("task.finished", EventLog.fields(
+                "task", taskId,
+                "status", last.result().status(),
+                "reason", String.valueOf(last.result().failureReason()),
+                "node", last.nodeId()));
     }
 
     public sealed interface Outcome
