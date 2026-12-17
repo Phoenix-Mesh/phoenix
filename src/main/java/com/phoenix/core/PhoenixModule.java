@@ -2,6 +2,10 @@
 
 package com.phoenix.core;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.time.Clock;
 import java.util.Map;
 
 import com.google.inject.AbstractModule;
@@ -13,6 +17,9 @@ import com.phoenix.adapter.impl.AndroidAdapter;
 import com.phoenix.adapter.impl.Esp32Adapter;
 import com.phoenix.adapter.impl.LinuxAdapter;
 import com.phoenix.dispatch.PendingTaskQueue;
+import com.phoenix.events.EventLog;
+import com.phoenix.events.EventLogConfig;
+import com.phoenix.events.JsonlEventSink;
 import com.phoenix.dispatch.TaskAdmission;
 import com.phoenix.net.BrokerTransport;
 import com.phoenix.net.HttpNodeAgentClient;
@@ -53,6 +60,9 @@ import com.phoenix.tui.TaskJournal;
  * one of those is a {@link NodeTransportRouter}. A node attached over MQTT is
  * reached over MQTT whatever its hardware class; any other node uses the
  * adapter's direct transport (HTTP pull, HTTP push, or none for ESP32).
+ *
+ * <p>Events: every service that records events injects one {@link EventLog},
+ * which discards them unless {@code phoenix.eventLog} names a file.
  */
 public class PhoenixModule extends AbstractModule {
 
@@ -115,6 +125,49 @@ public class PhoenixModule extends AbstractModule {
     @Singleton
     MqttConfig mqttConfig() {
         return MqttConfig.fromSystemProperties();
+    }
+
+    /** Wall clock for event timestamps. */
+    @Provides
+    @Singleton
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    /** Read once; invalid values stop Core at startup. */
+    @Provides
+    @Singleton
+    EventLogConfig eventLogConfig() {
+        return EventLogConfig.fromSystemProperties();
+    }
+
+    /**
+     * A JSON Lines event log when {@code phoenix.eventLog} is set, otherwise
+     * one that discards every event. Whoever stops Core closes it.
+     */
+    @Provides
+    @Singleton
+    EventLog eventLog(EventLogConfig config, Clock clock) {
+
+        if (config.file().isEmpty()) {
+            return EventLog.NONE;
+        }
+
+        Path file = config.file().get();
+
+        try {
+            JsonlEventSink sink = JsonlEventSink.open(config, file, clock);
+
+            System.out.printf(
+                    "[EventLog] Writing events to %s (core %s)%n",
+                    file.toAbsolutePath(), sink.coreId());
+
+            return sink;
+
+        } catch (IOException exception) {
+            throw new UncheckedIOException(
+                    EventLogConfig.FILE + ": cannot open " + file, exception);
+        }
     }
 
     @Provides

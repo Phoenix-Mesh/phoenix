@@ -2,6 +2,7 @@
 
 package com.phoenix.dispatch;
 
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.phoenix.events.EventLog;
 import com.phoenix.model.TaskDescriptor;
 import com.phoenix.model.TaskFailureReason;
 import com.phoenix.model.TaskResult;
@@ -57,6 +59,9 @@ import com.phoenix.tui.TaskJournal;
  *
  * <p>Node reservation and device-side queue/timeout semantics are deliberately
  * outside this class and are tracked as separate issues.
+ *
+ * <p>Records {@code task.submitted} for every fresh task, and
+ * {@code task.finished} for a pending task that is given up.
  */
 @Singleton
 public class TaskAdmission {
@@ -66,6 +71,7 @@ public class TaskAdmission {
     private final PendingTaskQueue pendingQueue;
     private final TaskDispatcher dispatcher;
     private final TaskJournal taskJournal;
+    private final EventLog events;
 
     /**
      * Single ordering boundary for fresh and recovery admission.
@@ -82,15 +88,25 @@ public class TaskAdmission {
      */
     private ScheduledExecutorService recoveryTicker;
 
-    @Inject
     public TaskAdmission(
             PendingTaskQueue pendingQueue,
             TaskDispatcher dispatcher,
             TaskJournal taskJournal) {
 
+        this(pendingQueue, dispatcher, taskJournal, EventLog.NONE);
+    }
+
+    @Inject
+    public TaskAdmission(
+            PendingTaskQueue pendingQueue,
+            TaskDispatcher dispatcher,
+            TaskJournal taskJournal,
+            EventLog events) {
+
         this.pendingQueue = pendingQueue;
         this.dispatcher = dispatcher;
         this.taskJournal = taskJournal;
+        this.events = Objects.requireNonNull(events, "events");
     }
 
     /**
@@ -166,6 +182,12 @@ public class TaskAdmission {
             TaskDescriptor task) {
 
         taskJournal.submitted(task);
+
+        events.emit("task.submitted", EventLog.fields(
+                "task", task.id(),
+                "taskType", task.type(),
+                "cpuCores", task.requirements().cpuCores(),
+                "memoryMb", task.requirements().memoryMb()));
 
         System.out.printf(
                 "[Admission] Task submitted: id=%s type=%s%n",
@@ -308,7 +330,7 @@ public class TaskAdmission {
 
                 pendingQueue.remove(taskId);
 
-                taskJournal.completed(
+                giveUp(
                         taskId,
                         new TaskResult(
                                 taskId,
@@ -389,7 +411,7 @@ public class TaskAdmission {
                      */
                     pendingQueue.remove(taskId);
 
-                    taskJournal.completed(
+                    giveUp(
                             taskId,
                             new TaskResult(
                                     taskId,
@@ -431,6 +453,18 @@ public class TaskAdmission {
                 pendingQueue.release(taskId);
             }
         }
+    }
+
+    /** A pending task's final result: journal and {@code task.finished}. */
+    private void giveUp(String taskId, TaskResult result) {
+
+        taskJournal.completed(taskId, result);
+
+        events.emit("task.finished", EventLog.fields(
+                "task", taskId,
+                "status", result.status(),
+                "reason", String.valueOf(result.failureReason()),
+                "node", null));
     }
 
     /**

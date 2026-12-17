@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.phoenix.events.EventLog;
 import com.phoenix.model.TaskLifecycleState;
 import com.phoenix.model.TaskResult;
 
@@ -47,6 +48,14 @@ import com.phoenix.model.TaskResult;
  *
  * <p>Transitions never move backwards and terminal states are final, so late
  * or duplicate reports are ignored.
+ *
+ * <h2>Events</h2>
+ *
+ * <p>Starting an attempt records {@code attempt.dispatched}; the first time
+ * an attempt is known to have reached its node, {@code attempt.acked}; the
+ * start acknowledgement, {@code attempt.started}. How an attempt ended is
+ * recorded by {@link com.phoenix.dispatch.TaskDispatcher}, which holds the
+ * failure reason the ledger does not.
  */
 @Singleton
 public class TaskLifecycleService {
@@ -60,12 +69,17 @@ public class TaskLifecycleService {
 
     private final Clock clock;
     private final Supplier<String> attemptIds;
+    private final EventLog events;
     private final Map<String, Entry> attempts =
             new ConcurrentHashMap<>();
 
-    @Inject
     public TaskLifecycleService() {
         this(Clock.systemUTC());
+    }
+
+    @Inject
+    public TaskLifecycleService(EventLog events) {
+        this(Clock.systemUTC(), () -> UUID.randomUUID().toString(), events);
     }
 
     /** Test seam: deterministic time. */
@@ -82,8 +96,18 @@ public class TaskLifecycleService {
             Clock clock,
             Supplier<String> attemptIds) {
 
+        this(clock, attemptIds, EventLog.NONE);
+    }
+
+    /** Test seam: deterministic time and attempt ids, recorded events. */
+    public TaskLifecycleService(
+            Clock clock,
+            Supplier<String> attemptIds,
+            EventLog events) {
+
         this.clock = Objects.requireNonNull(clock, "clock");
         this.attemptIds = Objects.requireNonNull(attemptIds, "attemptIds");
+        this.events = Objects.requireNonNull(events, "events");
     }
 
     /**
@@ -155,6 +179,10 @@ public class TaskLifecycleService {
         if (superseded[0] != null) {
             superseded[0].abandon();
         }
+
+        Map<String, Object> dispatched = created.attempt().eventFields();
+        dispatched.put("fencing", fencing.name());
+        events.emit("attempt.dispatched", dispatched);
 
         System.out.printf(
                 "[Lifecycle] %s ACCEPTED (attempt %d, id %s, fencing %s)%n",
@@ -304,6 +332,9 @@ public class TaskLifecycleService {
         TaskLifecycleState[] before = new TaskLifecycleState[1];
         TaskLifecycleState[] after = new TaskLifecycleState[1];
         int[] number = new int[1];
+        boolean[] acked = new boolean[1];
+        boolean[] started = new boolean[1];
+        Attempt[] attempt = new Attempt[1];
 
         attempts.computeIfPresent(
                 taskId,
@@ -320,12 +351,25 @@ public class TaskLifecycleService {
                             current.snapshot().advancedTo(target, now);
                     after[0] = next.state();
                     number[0] = next.attempt();
+                    attempt[0] = current.attempt();
+                    acked[0] = current.snapshot().deliveredAt() == null
+                            && next.deliveredAt() != null;
+                    started[0] = current.snapshot().startedAt() == null
+                            && next.startedAt() != null;
 
                     return next == current.snapshot()
                             ? current
                             : new Entry(next, current.attempt());
                 }
         );
+
+        if (acked[0]) {
+            events.emit("attempt.acked", attempt[0].eventFields());
+        }
+
+        if (started[0]) {
+            events.emit("attempt.started", attempt[0].eventFields());
+        }
 
         if (before[0] != null && before[0] != after[0]) {
             System.out.printf(
@@ -336,6 +380,7 @@ public class TaskLifecycleService {
             );
         }
     }
+
 
     private record Entry(
             Snapshot snapshot,
@@ -409,6 +454,18 @@ public class TaskLifecycleService {
         /** The node this attempt was placed on. */
         public String nodeId() {
             return nodeId;
+        }
+
+        /**
+         * The fields every {@code attempt.*} event starts with: task,
+         * attempt number, attempt id and node. A new, modifiable map.
+         */
+        public Map<String, Object> eventFields() {
+            return EventLog.fields(
+                    "task", taskId,
+                    "attempt", number,
+                    "attemptId", id,
+                    "node", nodeId);
         }
 
         /** True once Core stopped waiting for this attempt. */

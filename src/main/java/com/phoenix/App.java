@@ -8,6 +8,7 @@ import com.phoenix.core.InFlightAttemptReconciler;
 import com.phoenix.core.NodeHealthMonitor;
 import com.phoenix.core.PhoenixModule;
 import com.phoenix.dispatch.TaskAdmission;
+import com.phoenix.events.EventLog;
 import com.phoenix.net.RegistrationServer;
 import com.phoenix.net.mqtt.MqttNodeGateway;
 import com.phoenix.tui.PhoenixTui;
@@ -90,6 +91,8 @@ public class App {
             nodeHealthMonitor.stop();
             mqttGateway.stop();
             server.stop();
+
+            injector.getInstance(EventLog.class).close();
         }
     }
 }
