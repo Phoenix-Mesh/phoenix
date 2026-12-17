@@ -13,6 +13,9 @@ while the major version is 0, minor versions may change the node-agent protocol.
   `gen-certs.sh`.
 - `docs/http-pull-protocol.md`: the HTTP pull protocol and attempt fencing on the wire, moved
   out of the README next to the other two protocol specifications.
+- `docs/event-log.md`: format version 1 of the event log, a JSON Lines record of node
+  registrations and state changes, task submissions, placement decisions and every attempt
+  phase, with how to compute per-phase timings from it (#63).
 
 ### Changed
 
