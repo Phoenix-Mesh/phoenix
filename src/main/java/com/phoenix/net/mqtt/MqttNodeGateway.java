@@ -54,6 +54,9 @@ public class MqttNodeGateway {
     /** At most one reregister prompt per device in this interval. */
     static final Duration REREGISTER_PROMPT_INTERVAL = Duration.ofSeconds(5);
 
+    /** {@code down/cancel} reason for an attempt Core is not waiting for. */
+    static final String STALE_ATTEMPT = "stale_attempt";
+
     private final MqttBrokerLink broker;
     private final NodeTelemetryService telemetry;
     private final NodeAttachments attachments;
@@ -379,11 +382,39 @@ public class MqttNodeGateway {
             return;
         }
 
-        if (started) {
-            attempts.started(deviceId, report.get());
-        } else {
-            attempts.acknowledged(deviceId, report.get());
+        boolean counted = started
+                ? attempts.started(deviceId, report.get())
+                : attempts.acknowledged(deviceId, report.get());
+
+        if (!counted) {
+            dropStaleAttempt(deviceId, report.get());
         }
+    }
+
+    /**
+     * The node holds an attempt Core is not waiting for: a task the broker
+     * kept in the device's persistent session while it was away, one sent by
+     * an earlier Core process, or one Core already gave up on. Core cannot
+     * take a message back from the broker, so it tells the node to drop the
+     * attempt; otherwise the node would run it in full for a result nobody
+     * accepts. Duplicates are harmless: the node remembers cancelled attempts.
+     */
+    private void dropStaleAttempt(String deviceId, MqttWire.AttemptReport report) {
+
+        if (report.attemptId == null || report.attemptId.isBlank() || report.taskId == null) {
+            return; // nothing a cancel could name
+        }
+
+        broker.publish(
+                broker.topics().down(deviceId, MqttTopics.Down.CANCEL),
+                MqttWire.cancel(report.taskId, report.attemptId, STALE_ATTEMPT),
+                MqttBrokerLink.QOS_AT_LEAST_ONCE);
+
+        System.out.printf(
+                "[MQTT] Told %s to drop attempt %s of %s: Core is not waiting for it%n",
+                deviceId,
+                MqttAttempts.abbreviate(report.attemptId),
+                MqttAttempts.abbreviate(report.taskId));
     }
 
     private void onResult(String deviceId, byte[] payload) {

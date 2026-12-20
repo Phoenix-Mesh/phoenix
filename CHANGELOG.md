@@ -33,6 +33,13 @@ while the major version is 0, minor versions may change the node-agent protocol.
 
 ### Fixed
 
+- MQTT: a task the broker kept for an offline device no longer runs when the device returns
+  after Core has re-placed it. Such tasks waited in the device's persistent session forever,
+  across Core and broker restarts. `down/task` now carries the sending Core's
+  `coreInstanceId` (optional field, protocol version 1 unchanged) so agents can drop tasks from
+  an earlier Core process; Core answers an `up/ack` or `up/started` for an attempt it is not
+  waiting for with a `stale_attempt` cancel; the reference Python agent drops such tasks; and
+  `deploy/mosquitto/mosquitto.conf` sets `persistent_client_expiration 1h` (#<ISSUE_NUMBER>).
 - Core now stops its services in order (task admission, health monitoring, MQTT gateway,
   HTTP server, then the event log) also when the JVM is stopped by a signal, not only when the
   console is closed (#64).

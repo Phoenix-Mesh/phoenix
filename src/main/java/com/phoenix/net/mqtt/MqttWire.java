@@ -111,6 +111,21 @@ public final class MqttWire {
         return bytes(body);
     }
 
+    /**
+     * {@code down/task}: the transport-neutral task body ({@code TaskWire})
+     * plus the {@code coreInstanceId} of the Core process that sent it.
+     *
+     * <p>The broker keeps tasks for an offline device in its persistent
+     * session, across Core and broker restarts. The instance id lets an agent
+     * recognise a task sent by an earlier Core process, which no Core is
+     * waiting for any more, and drop it without running it.
+     */
+    static byte[] task(String taskBody, String coreInstanceId) {
+        JsonObject body = GSON.fromJson(taskBody, JsonObject.class);
+        body.addProperty("coreInstanceId", coreInstanceId);
+        return bytes(body);
+    }
+
     /** {@code down/cancel}: stop, or never start, this attempt. */
     static byte[] cancel(String taskId, String attemptId, String reason) {
         JsonObject body = new JsonObject();

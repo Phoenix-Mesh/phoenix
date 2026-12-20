@@ -399,6 +399,92 @@ class MqttNodeAgentClientTest {
         assertTrue(attempt.get(3, TimeUnit.SECONDS).isSuccess());
     }
 
+    // ------------------------------------------------------------------
+    // stale tasks kept by the broker
+    // ------------------------------------------------------------------
+
+    @Test
+    void aTaskNamesTheCoreProcessThatSentIt() {
+
+        FakeMqttAgent agent = f.agent("android-a1");
+
+        assertTrue(run(agent, "task-001").isSuccess());
+
+        JsonObject task = agent.lastTask();
+        assertEquals(f.link.coreInstanceId(), task.get("coreInstanceId").getAsString());
+        assertEquals("task-001", task.get("taskId").getAsString());
+        assertEquals(1, task.get("attemptNumber").getAsInt());
+        assertTrue(agent.cancels.isEmpty());
+    }
+
+    @Test
+    void anAckForAnAttemptCoreIsNotWaitingForIsAnsweredWithAStaleAttemptCancel() {
+
+        FakeMqttAgent agent = f.agent("android-a1");
+
+        // A task the broker kept for the device while it was away, sent by an
+        // earlier Core process that no longer exists.
+        JsonObject stale = new JsonObject();
+        stale.addProperty("taskId", "task-006");
+        stale.addProperty("attemptId", "3a4b2e7f-0000-4000-8000-000000000006");
+        stale.addProperty("coreInstanceId", "an-earlier-core-process");
+
+        long dropped = f.attempts.droppedReportCount();
+        agent.ack(stale);
+
+        assertEquals(dropped + 1, f.attempts.droppedReportCount());
+        assertEquals(1, agent.cancels.size());
+        JsonObject cancel = agent.cancels.get(0);
+        assertEquals(MqttNodeGateway.STALE_ATTEMPT, cancel.get("reason").getAsString());
+        assertEquals("task-006", cancel.get("taskId").getAsString());
+        assertEquals(stale.get("attemptId"), cancel.get("attemptId"));
+
+        // A start report for it is answered the same way.
+        agent.started(stale);
+        assertEquals(2, agent.cancels.size());
+        assertEquals(MqttNodeGateway.STALE_ATTEMPT,
+                agent.cancels.get(1).get("reason").getAsString());
+    }
+
+    @Test
+    void anAckForAnAttemptCoreGaveUpOnIsAnsweredWithAStaleAttemptCancel() {
+
+        FakeMqttAgent agent = f.agent("android-a1");
+        agent.mode = FakeMqttAgent.Mode.SILENT;
+
+        // The device was away (no ack, no heartbeats): Core re-places the task.
+        TaskResult result = run(agent, "task-001");
+        assertEquals(TaskFailureReason.NODE_UNREACHABLE, result.failureReason());
+        assertEquals("delivery_timeout", agent.cancels.get(0).get("reason").getAsString());
+
+        // It comes back and acknowledges the queued task anyway.
+        agent.ack(agent.lastTask());
+
+        assertEquals(2, agent.cancels.size());
+        assertEquals(MqttNodeGateway.STALE_ATTEMPT,
+                agent.cancels.get(1).get("reason").getAsString());
+        assertEquals(TaskLifecycleState.FAILED, snapshot("task-001").state());
+    }
+
+    @Test
+    void aReportWithoutAnAttemptIdOrFromAnUnauthenticatedDeviceGetsNoCancel() {
+
+        FakeMqttAgent agent = f.agent("android-a1");
+
+        JsonObject unnamed = new JsonObject();
+        unnamed.addProperty("taskId", "task-001");
+        unnamed.addProperty("attemptId", "");
+        agent.ack(unnamed);
+
+        JsonObject stale = new JsonObject();
+        stale.addProperty("taskId", "task-006");
+        stale.addProperty("attemptId", "3a4b2e7f-0000-4000-8000-000000000006");
+        agent.sessionToken = "not-the-session-token";
+        agent.ack(stale);
+
+        assertTrue(agent.cancels.isEmpty());
+    }
+
     private static void assertThrowsTimeout(Future<TaskResult> future) throws Exception {
         try {
             future.get(100, TimeUnit.MILLISECONDS);
