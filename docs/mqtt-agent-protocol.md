@@ -202,7 +202,8 @@ A heartbeat Core cannot accept (unknown device, stale token) is answered on
     "type": "Monte-Carlo-Pi",
     "samples": 2000000,
     "attemptId": "7b1adffa-a4c8-4621-90e3-293d26b907b3",
-    "attemptNumber": 1
+    "attemptNumber": 1,
+    "coreInstanceId": "932f3f75-a3eb-42f6-b4d5-e104cbc381ad"
 }
 ```
 
@@ -210,6 +211,15 @@ The same body as the HTTP transports. **Over MQTT the attempt id is always
 present and must be echoed.** `attemptId` is the identity of this attempt:
 opaque, globally unique, echoed verbatim, never interpreted.
 `attemptNumber` (1, 2, 3 …) is informational.
+
+`coreInstanceId` names the Core process that sent the task (the same id as in
+the registration answer). The broker keeps tasks for an offline device in its
+persistent session, also across Core and broker restarts, so a device can
+receive a task long after the Core that sent it stopped waiting for it. A task
+whose `coreInstanceId` differs from the one in the device's current
+registration answer is stale: **drop it without acknowledging or running it.**
+The field is absent in tasks from Core versions before it was added; run those
+as before.
 
 The node answers, each time with `sessionToken`, `taskId` and `attemptId`:
 
@@ -250,8 +260,15 @@ mode over MQTT.
 ```
 
 `reason` is `delivery_timeout`, `execution_timeout`, `node_offline`,
-`transport_error` or `interrupted`. The node should not start the attempt, or
-should stop it, and need not report it. A result sent anyway is ignored.
+`transport_error`, `interrupted` or `stale_attempt`. The node should not start
+the attempt, or should stop it, and need not report it. A result sent anyway is
+ignored.
+
+Core answers an `up/ack` or `up/started` for an attempt it is not waiting for
+(one it already gave up on, or one sent by an earlier Core process) with a
+`stale_attempt` cancel, so a node that received a stale task stops it instead
+of running it in full. Agents should treat unknown `reason` values like any
+other cancel.
 
 ## Timeouts and failure classification
 
@@ -286,6 +303,10 @@ MQTT QoS 1 is at-least-once: any message may arrive twice. Agents must:
 3. **Drop cancelled attempts.** Remember cancelled attempt ids; a cancel may
    overtake its task.
 4. Treat duplicate `down/registered` answers by `requestId`.
+5. **Drop tasks from another Core process.** A task whose `coreInstanceId` is
+   present and differs from the current registration's is stale (see
+   [Tasks](#tasks)); do not acknowledge or run it. If it arrives while a new
+   registration is still unanswered, wait for the answer before deciding.
 
 Core is idempotent on its side: duplicate acks, starts and results change
 nothing, and only the first result of an attempt counts. A retry of a task is
@@ -307,6 +328,12 @@ forgot them:
 - When the broker kept the agent's session across a reconnect, the agent can
   keep its token; if Core does not recognise it, Core sends
   `down/control` `{"type":"reregister"}`.
+- The broker also keeps the _tasks_ queued for an offline device, possibly for
+  days and across reboots. Those tasks name the Core process that sent them
+  (`coreInstanceId`), so the agent drops them; a stale task that still gets
+  acknowledged is answered with a `stale_attempt` cancel. The shipped broker
+  configuration forgets the session of a client that has been away for more
+  than an hour (`persistent_client_expiration`).
 
 ## Security model
 
@@ -354,7 +381,7 @@ These changes require a new version, published under a new topic subtree
 - [ ] Subscribe to `down/#` and `core/status`
 - [ ] Register with a fresh `requestId` (and the enrollment token); keep `sessionToken`, `nodeId`, `coreInstanceId`
 - [ ] Heartbeat every `heartbeatIntervalSeconds` with the session token
-- [ ] On `down/task`: ack at once; skip handled or cancelled attempts; run; `started`; `result`, all echoing `attemptId`
+- [ ] On `down/task`: drop it if its `coreInstanceId` is not the current registration's; otherwise ack at once; skip handled or cancelled attempts; run; `started`; `result`, all echoing `attemptId`
 - [ ] On `down/cancel`: remember the attempt id; stop or skip it
 - [ ] Register again on `down/control` `reregister`, or on `core/status` `online` with a new `coreInstanceId`
 

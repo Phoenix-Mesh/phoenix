@@ -10,7 +10,7 @@ It implements docs/mqtt-agent-protocol.md (protocol version 1):
     result, all echoing the attempt id;
   * is idempotent: a redelivered attempt is acknowledged again but never run
     twice, and its result is re-sent if it is already known;
-  * drops attempts Core cancelled;
+  * drops attempts Core cancelled, and tasks an earlier Core process sent;
   * registers again when Core restarts or asks it to.
 
 Requires Python 3.9+ and paho-mqtt 2.x (pip install "paho-mqtt>=2,<3").
@@ -279,6 +279,16 @@ class Agent:
     def on_task(self, task):
         attempt_id = task.get("attemptId")
         if not attempt_id or "taskId" not in task:
+            return
+
+        # The broker may hold tasks from an earlier Core process for days;
+        # no Core waits for them any more, so they are neither acked nor run.
+        sender = task.get("coreInstanceId")
+        with self.lock:
+            current = self.core_instance
+        if sender is not None and current is not None and sender != current:
+            log("dropped task %s (attempt %s): sent by an earlier Core process"
+                % (task["taskId"], attempt_id[:8]))
             return
 
         self.report("ack", task)

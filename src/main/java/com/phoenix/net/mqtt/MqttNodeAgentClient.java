@@ -2,7 +2,6 @@
 
 package com.phoenix.net.mqtt;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -196,9 +195,11 @@ public class MqttNodeAgentClient implements NodeAgentClient {
             TaskLifecycleService.Attempt attempt,
             long deadline) throws InterruptedException {
 
-        byte[] body = TaskWire.taskBody(
-                task, AttemptFencing.ENFORCED, attempt.id(), attempt.number())
-                .getBytes(StandardCharsets.UTF_8);
+        // Stamped with this Core's instance id: if the task outlives this
+        // process in the broker's queue, the agent can tell it is stale.
+        byte[] body = MqttWire.task(
+                TaskWire.taskBody(task, AttemptFencing.ENFORCED, attempt.id(), attempt.number()),
+                broker.coreInstanceId());
 
         String topic = broker.topics().down(device, MqttTopics.Down.TASK);
 
