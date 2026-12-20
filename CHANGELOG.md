@@ -36,6 +36,8 @@ while the major version is 0, minor versions may change the node-agent protocol.
 - Core now stops its services in order (task admission, health monitoring, MQTT gateway,
   HTTP server, then the event log) also when the JVM is stopped by a signal, not only when the
   console is closed (#64).
+- `docs/event-log.md`: an MQTT device that registers again keeps its node and records no second
+  `node.registered`; only HTTP re-registrations do (#63).
 
 ## [0.3.0] - 2026-10-28
 

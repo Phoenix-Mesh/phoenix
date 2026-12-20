@@ -65,7 +65,7 @@ A node registered, or re-registered with its existing id.
 | `cpuCores` | integer | Declared CPU cores. |
 | `memoryMb` | integer | Declared memory. |
 | `capabilities` | array of strings | Declared capabilities, sorted. |
-| `reconnect` | boolean | The device asked to keep an existing node id. |
+| `reconnect` | boolean | The registration carried an existing node id (HTTP agents that reconnect). |
 | `previousState` | string or null | The node's state before this registration, if Core still knew it. |
 
 ### `node.state`
@@ -85,7 +85,14 @@ A node's state changed. Repeated requests for the state a node is already in are
 | `task-failure` | `task`, `reason` (strings) | An attempt on the node failed with a reason that implicates the node. |
 | `unspecified` | — | A transition requested without a cause. |
 
-A node that registers again returns to `ONLINE` through `node.registered`, not `node.state`.
+What a device that registers again looks like depends on its transport:
+
+- **MQTT:** Core keeps the device's node and only opens a new session, so there is **no** second
+  `node.registered`. The node returns to `ONLINE` with `node.state`, cause `heartbeat-resumed`, at
+  its first heartbeat, under the same `node` id.
+- **HTTP:** the agent registers with its existing node id: `node.registered` with `reconnect`
+  `true` and the node's `previousState`. The record is replaced, so the node is `ONLINE` again
+  without a `node.state` event.
 
 ### `node.heartbeat`
 
